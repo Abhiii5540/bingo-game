@@ -1,26 +1,16 @@
-# School Bingo
+# Bingo Club
 
-A private multiplayer web game based on the pen-and-paper version of Bingo. Spring Boot runs the game, and React draws the lobby and boards.
+The school pen-and-paper Bingo game, playable online with 2–8 players in private rooms. Built with Spring Boot and React, with live updates over WebSockets.
 
-## Play
+## Play online
 
-Run the included build with Java 21 or newer.
+**[Play Bingo Club](https://bingo-club-vhua.onrender.com/)**
 
-```powershell
-java -jar bingo-game.jar
-```
+1. Enter your name and select **Create room**.
+2. Select **Invite friends**, copy the room link, and send it to your friends. They can open it, enter their names, and select **Join room**.
+3. Arrange or shuffle your boards and select **Ready to play**. The game starts when everyone in the room is ready and at least two players have joined.
 
-Open [http://localhost:8787](http://localhost:8787), enter a name, and create a room. Send the invite link to your friends, or open it in a private browser window to try a second player. A room supports two to eight players.
-
-To play on different devices on the same network, open the game using the host computer’s LAN address and port `8787` before copying the invite link. The host firewall must allow incoming connections on that port. To play together over the internet, run the JAR on a reachable host that supports WebSocket connections and use its public game URL.
-
-## Host on Render
-
-1. Push this project to a Git repository with `render.yaml` at its root. The Docker build compiles both the frontend and backend from source.
-2. In the Render Dashboard, create a Blueprint, connect the repository, and apply the configuration. The Blueprint creates one free Docker web service. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
-3. After the deploy succeeds, open the service’s HTTPS URL, create a room, and copy its invite link. Render supports WebSockets over the same public URL. [Render WebSockets](https://render.com/docs/websocket)
-
-The free service can sleep after 15 minutes without inbound traffic and take about a minute to wake. A restart clears active rooms. [Render free-tier limits](https://render.com/docs/free)
+The public game link is reusable. If Render has put the service to sleep, allow about a minute for the first visit to load. A server restart clears active rooms, so create a new room if an old invite expires. [Render free-tier limits](https://render.com/docs/free)
 
 ## Rules
 
@@ -31,7 +21,7 @@ The free service can sleep after 15 minutes without inbound traffic and take abo
 
 Rooms live in the running server’s memory. Reloading in the same browser session resumes your seat. Restarting the server clears active rooms.
 
-## Develop
+## Develop locally
 
 Install JDK 21, Maven 3.9+, and Node.js 22.12+ or 24. Run `mvn -version` to check Maven is using JDK 21. If it points to an older Java installation, set `JAVA_HOME` to your JDK 21 directory. Run the backend and frontend in separate terminals from the project directory.
 
@@ -56,9 +46,16 @@ npm ci
 npm run build
 cd ../backend
 mvn package
+java -jar target/bingo-game-1.0.0.jar
 ```
 
-Spring Boot serves the compiled frontend from the same origin as the API. Run the generated executable JAR in `backend/target` to start the packaged app.
+Open [http://localhost:8787](http://localhost:8787) for the packaged app. To invite players on the same network, open the game using your computer’s LAN address and port `8787` before copying the invite link.
+
+## Deploy your own copy
+
+1. Put the project in a Git repository with `render.yaml` at its root. The Docker build compiles the frontend and backend from source.
+2. In Render, create a Blueprint, connect the repository, and apply the configuration for one free Docker web service. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
+3. Open the HTTPS URL that Render assigns to your service. The same URL handles the web app, API, and WebSocket connections. [Render WebSockets](https://render.com/docs/websocket)
 
 ## Game state
 
