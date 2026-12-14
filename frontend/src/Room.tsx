@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Client } from '@stomp/stompjs';
 import { ApiError, api, LETTERS, NUMBERS, readDraft, saveDraft, shuffledBoard } from './game';
 import type { Player, Room, Session } from './game';
 
 interface RoomViewProps {
   session: Session;
-  initialRoom?: Room;
+  room?: Room;
+  onSnapshot: (session: Session, room: Room) => void;
   onInvite: () => void;
-  onHome: (mode: 'keep' | 'forget' | 'expired') => void;
+  onExpired: (session: Session) => void;
+  onHome: () => void;
 }
 
 type Connection = 'connecting' | 'online' | 'reconnecting';
 
-export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewProps) {
-  const [room, setRoom] = useState(initialRoom);
-  const [draft, setDraft] = useState(() => initialRoom?.you.board.length
-    ? initialRoom.you.board
+export function RoomView({ session, room, onSnapshot, onInvite, onExpired, onHome }: RoomViewProps) {
+  const [draft, setDraft] = useState(() => room?.you.board.length
+    ? room.you.board
     : readDraft(session));
   const [selected, setSelected] = useState(() => Math.max(0, draft.indexOf(0)));
   const [connection, setConnection] = useState<Connection>('connecting');
@@ -23,16 +24,10 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
-  const home = useRef(onHome);
-
-  useEffect(() => {
-    home.current = onHome;
-  }, [onHome]);
-
   const accept = useCallback((snapshot: Room) => {
-    setRoom((previous) => !previous || snapshot.revision > previous.revision ? snapshot : previous);
+    onSnapshot(session, snapshot);
     setLoadError('');
-  }, []);
+  }, [onSnapshot, session]);
 
   useEffect(() => {
     let disposed = false;
@@ -44,7 +39,7 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
       } catch (error) {
         if (disposed) return;
         if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-          home.current('expired');
+          onExpired(session);
         } else {
           setLoadError(error instanceof Error ? error.message : 'Could not load the room.');
         }
@@ -87,7 +82,7 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
       window.clearInterval(poll);
       void client.deactivate();
     };
-  }, [accept, retry, session]);
+  }, [accept, onExpired, retry, session]);
 
   function updateDraft(board: number[]) {
     setDraft(board);
@@ -110,35 +105,9 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
       accept(await operation());
     } catch (error) {
       if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-        onHome('expired');
+        onExpired(session);
       } else {
         setActionError(error instanceof Error ? error.message : 'Could not complete that action.');
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function leave() {
-    if (!room || room.status === 'PLAYING') {
-      onHome('keep');
-      return;
-    }
-    if (room.status === 'FINISHED') {
-      onHome('forget');
-      return;
-    }
-    if (busy) return;
-    setBusy(true);
-    setActionError('');
-    try {
-      await api.leave(session);
-      onHome('forget');
-    } catch (error) {
-      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-        onHome('expired');
-      } else {
-        setActionError(error instanceof Error ? error.message : 'Could not leave the room.');
       }
     } finally {
       setBusy(false);
@@ -154,7 +123,7 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
           setLoadError('');
           setRetry((attempt) => attempt + 1);
         }}>Retry connection</button>}
-        <button className="button button-quiet" onClick={() => void leave()}>Back to home</button>
+        <button className="button button-quiet" onClick={onHome}>Back to home</button>
       </main>
     );
   }
@@ -175,21 +144,27 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
   const winners = room.players.filter((player) => room.winnerIds.includes(player.id));
   const yourWin = room.winnerIds.includes(you.id);
   const winnerNames = new Intl.ListFormat('en').format(winners.map((winner) => winner.name));
+  const forfeit = room.finishReason === 'FORFEIT';
   const title = isLobby ? (you.ready ? 'Board ready' : 'Set up your board')
     : isPlaying ? (yourTurn ? 'Your turn' : `${turnPlayer?.name ?? 'A player'}’s turn`)
+    : forfeit ? (yourWin ? 'You win by forfeit' : 'Game ended by forfeit')
     : winners.length > 1 ? 'Shared BINGO!'
     : yourWin ? 'You got BINGO!' : 'BINGO!';
   const instructions = isLobby
     ? (you.ready ? 'Waiting for everyone to be ready.' : 'Choose a square, then a number, or shuffle your board.')
     : isPlaying
-      ? (yourTurn ? 'Pick any uncalled number from your board.' : 'Called numbers are crossed off automatically.')
+      ? (yourTurn ? 'Pick any uncalled number from your board.'
+        : turnPlayer?.bot ? 'The computer is choosing its next number.' : 'Called numbers are crossed off automatically.')
+      : forfeit ? 'The match ended when the other players left.'
       : winners.length > 1 ? `${winnerNames} share the win.`
       : yourWin ? 'You completed five lines.' : `${winnerNames} reached five lines first.`;
 
   return (
     <main className="room shell">
       <div className="room-topline">
-        <p className="room-id">Room <button type="button" className="room-code" onClick={onInvite} aria-label={`Show invite link for room ${room.code}`}>{room.code}</button></p>
+        {room.solo ? <p className="room-id">Solo game</p> : (
+          <p className="room-id">Room <button type="button" className="room-code" onClick={onInvite} aria-label={`Show invite link for room ${room.code}`}>{room.code}</button></p>
+        )}
         <span className={`connection connection-${connection}`} role="status">
           {connection === 'online' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting'}
         </span>
@@ -278,11 +253,11 @@ export function RoomView({ session, initialRoom, onInvite, onHome }: RoomViewPro
           </section>}
         </aside>
       </div>
-      {!isPlaying && <div className="room-bottom">
-        <button className="button button-quiet" type="button" disabled={busy} onClick={() => void leave()}>
-          <span aria-hidden="true">←</span> {isLobby ? 'Leave room' : 'Back to home'}
+      <div className="room-bottom">
+        <button className="button button-quiet" type="button" disabled={busy} onClick={onHome}>
+          <span aria-hidden="true">←</span> {isFinished ? 'Back to home' : 'Leave room'}
         </button>
-      </div>}
+      </div>
     </main>
   );
 }
@@ -305,7 +280,9 @@ function Players({ players, room }: { players: Player[]; room: Room }) {
           return <li key={player.id} className={isTurn ? 'active-player' : ''}>
             <span className={`avatar avatar-${index % 4}`} aria-hidden="true">{Array.from(player.name)[0]?.toUpperCase()}</span>
             <span className="player-name">{player.name}{isYou && <small> (you)</small>}</span>
-            <span className={`player-status${room.status === 'LOBBY' && player.ready ? ' ready' : ''}`}>{isTurn ? 'Calling' : status}</span>
+            <span className={`player-status${room.status === 'LOBBY' && player.ready ? ' ready' : ''}`}>
+              {isTurn ? (player.bot ? 'Thinking…' : 'Calling') : status}
+            </span>
           </li>;
         })}
       </ul>

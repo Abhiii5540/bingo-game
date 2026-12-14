@@ -1,6 +1,9 @@
 package com.schoolbingo.game;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -10,6 +13,15 @@ final class BingoBoard {
     static final int CELL_COUNT = SIDE * SIDE;
 
     private BingoBoard() {}
+
+    static List<Integer> shuffled() {
+        List<Integer> numbers = new ArrayList<>(CELL_COUNT);
+        for (int number = 1; number <= CELL_COUNT; number++) {
+            numbers.add(number);
+        }
+        Collections.shuffle(numbers, ThreadLocalRandom.current());
+        return List.copyOf(numbers);
+    }
 
     static List<Integer> validate(List<Integer> numbers) {
         if (numbers == null || numbers.size() != CELL_COUNT) {

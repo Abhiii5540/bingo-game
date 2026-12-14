@@ -1,6 +1,6 @@
 # Bingo Club
 
-The school pen-and-paper Bingo game, playable online with 2–8 players in private rooms. Built with Spring Boot and React, with live updates over WebSockets.
+The school pen-and-paper Bingo game, playable online in private rooms for 2–8 players or solo against the computer. Built with Spring Boot and React, with live updates over WebSockets.
 
 ## Play
 
@@ -9,6 +9,8 @@ The school pen-and-paper Bingo game, playable online with 2–8 players in priva
 1. Enter your name and select **Create room**.
 2. Select **Invite friends**, copy the room link, and send it to your friends. They can open it, enter their names, and select **Join room**.
 3. Arrange or shuffle your boards and select **Ready to play**. The game starts when everyone in the room is ready and at least two players have joined.
+
+For a solo match, select **Play vs computer** on the home screen. Set up your board and select **Ready to play**. The computer plays its turns automatically.
 
 ## Rules
 

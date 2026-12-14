@@ -2,6 +2,11 @@ package com.schoolbingo.game;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import jakarta.annotation.PreDestroy;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
@@ -25,9 +30,11 @@ import static com.schoolbingo.game.RoomService.bearerToken;
 @RequestMapping("/api/rooms")
 class RoomController {
     static final String ROOM_TOPIC_PREFIX = "/topic/rooms/";
+    private static final long COMPUTER_MOVE_DELAY_MILLIS = 800;
 
     private final RoomService rooms;
     private final SimpMessagingTemplate messaging;
+    private final ScheduledExecutorService computerMoves = Executors.newSingleThreadScheduledExecutor();
 
     RoomController(RoomService rooms, SimpMessagingTemplate messaging) {
         this.rooms = rooms;
@@ -35,8 +42,8 @@ class RoomController {
     }
 
     @PostMapping
-    ResponseEntity<JoinedRoom> create(@RequestBody NameRequest request) {
-        return created(rooms.create(request.name()));
+    ResponseEntity<JoinedRoom> create(@RequestBody CreateRequest request) {
+        return created(rooms.create(request.name(), Boolean.TRUE.equals(request.solo())));
     }
 
     @PostMapping("/{code}/join")
@@ -59,9 +66,8 @@ class RoomController {
             @PathVariable String code,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody ReadyRequest request) {
-        RoomSnapshot snapshot = rooms.find(code).ready(bearerToken(authorization), request.ready(), request.board());
-        notifyRoom(snapshot.code(), snapshot.revision());
-        return snapshot;
+        Room room = rooms.find(code);
+        return announce(room, room.ready(bearerToken(authorization), request.ready(), request.board()));
     }
 
     @PostMapping("/{code}/call")
@@ -69,9 +75,8 @@ class RoomController {
             @PathVariable String code,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody CallRequest request) {
-        RoomSnapshot snapshot = rooms.find(code).call(bearerToken(authorization), request.number());
-        notifyRoom(snapshot.code(), snapshot.revision());
-        return snapshot;
+        Room room = rooms.find(code);
+        return announce(room, room.call(bearerToken(authorization), request.number()));
     }
 
     @PostMapping("/{code}/leave")
@@ -79,8 +84,27 @@ class RoomController {
     void leave(
             @PathVariable String code,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        long revision = rooms.find(code).leave(bearerToken(authorization));
+        long revision = rooms.leave(code, bearerToken(authorization));
         notifyRoom(code.toUpperCase(Locale.ROOT), revision);
+    }
+
+    private RoomSnapshot announce(Room room, RoomSnapshot snapshot) {
+        notifyRoom(snapshot.code(), snapshot.revision());
+        if (snapshot.solo() && snapshot.players().stream()
+                .anyMatch(player -> player.bot() && player.id().equals(snapshot.currentPlayerId()))) {
+            computerMoves.schedule(() -> {
+                Long revision = room.callComputer(snapshot.revision());
+                if (revision != null) {
+                    notifyRoom(snapshot.code(), revision);
+                }
+            }, COMPUTER_MOVE_DELAY_MILLIS, TimeUnit.MILLISECONDS);
+        }
+        return snapshot;
+    }
+
+    @PreDestroy
+    void stopComputerMoves() {
+        computerMoves.shutdownNow();
     }
 
     private void notifyRoom(String code, long revision) {
@@ -91,6 +115,7 @@ class RoomController {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(room);
     }
 
+    record CreateRequest(String name, Boolean solo) {}
     record NameRequest(String name) {}
 
     record ReadyRequest(Boolean ready, List<Integer> board) {}

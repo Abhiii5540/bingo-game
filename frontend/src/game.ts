@@ -6,6 +6,7 @@ export interface Session {
 export interface Player {
   id: string;
   name: string;
+  bot: boolean;
   ready: boolean;
   completedLines: number;
 }
@@ -13,12 +14,14 @@ export interface Player {
 export interface Room {
   code: string;
   revision: number;
+  solo: boolean;
   status: 'LOBBY' | 'PLAYING' | 'FINISHED';
   players: Player[];
   you: { id: string; board: number[] };
   currentPlayerId: string | null;
   calledNumbers: number[];
   winnerIds: string[];
+  finishReason: 'BINGO' | 'FORFEIT' | null;
 }
 
 export interface Entry {
@@ -70,7 +73,7 @@ async function request<T>(path: string, options: {
 }
 
 export const api = {
-  create: (name: string) => request<Entry>('/api/rooms', { method: 'POST', body: { name } }),
+  create: (name: string, solo: boolean) => request<Entry>('/api/rooms', { method: 'POST', body: { name, solo } }),
   join: (code: string, name: string) =>
     request<Entry>(`/api/rooms/${code}/join`, { method: 'POST', body: { name } }),
   room: ({ code, token }: Session, signal?: AbortSignal) =>
@@ -85,15 +88,16 @@ export const api = {
 
 export function roomCode(input: string): string | null {
   const value = input.trim();
+  const pattern = /^[a-z0-9]{6,7}$/i;
   let code = value;
-  if (!/^[a-z0-9]{6}$/i.test(value)) {
+  if (!pattern.test(value)) {
     try {
       code = new URL(value, window.location.origin).searchParams.get('room') ?? '';
     } catch {
       return null;
     }
   }
-  return /^[a-z0-9]{6}$/i.test(code) ? code.toUpperCase() : null;
+  return pattern.test(code) ? code.toUpperCase() : null;
 }
 
 export function inviteUrl(code: string): string {

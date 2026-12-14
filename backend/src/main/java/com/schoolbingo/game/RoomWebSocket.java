@@ -61,7 +61,7 @@ class RoomWebSocket implements WebSocketMessageBrokerConfigurer {
             throw new MessageDeliveryException("Join a room to subscribe to its updates.");
         }
         String code = destination.substring(ROOM_TOPIC_PREFIX.length());
-        if (!code.matches("[A-Z0-9]{6}")) {
+        if (!code.matches("[A-Z0-9]{6,7}")) {
             throw new MessageDeliveryException("Join a room to subscribe to its updates.");
         }
         try {

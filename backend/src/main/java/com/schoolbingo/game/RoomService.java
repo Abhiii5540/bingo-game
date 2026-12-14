@@ -12,18 +12,18 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class RoomService {
-    private static final int CODE_LENGTH = 6;
+    private static final int CODE_LENGTH = 7;
     private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final int NAME_LIMIT = 24;
 
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
 
-    JoinedRoom create(String requestedName) {
+    JoinedRoom create(String requestedName, boolean solo) {
         String name = validateName(requestedName);
         while (true) {
             String code = randomRoomCode();
-            Room room = new Room(code);
+            Room room = new Room(code, solo);
             JoinedRoom result = joinRoom(room, name);
             if (rooms.putIfAbsent(code, room) == null) {
                 return result;
@@ -33,6 +33,15 @@ class RoomService {
 
     JoinedRoom join(String code, String requestedName) {
         return joinRoom(find(code), validateName(requestedName));
+    }
+
+    long leave(String code, String token) {
+        Room room = find(code);
+        Room.LeaveResult result = room.leave(token);
+        if (result.closed()) {
+            rooms.remove(code.toUpperCase(Locale.ROOT), room);
+        }
+        return result.revision();
     }
 
     Room find(String code) {
