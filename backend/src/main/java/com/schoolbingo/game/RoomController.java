@@ -1,16 +1,20 @@
 package com.schoolbingo.game;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 
 import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,6 +33,7 @@ import static com.schoolbingo.game.RoomService.bearerToken;
 @RequestMapping("/api/rooms")
 class RoomController {
     static final String ROOM_TOPIC_PREFIX = "/topic/rooms/";
+    private static final String PLAYER_PROFILE_COOKIE = "bingo-player";
 
     private final RoomService rooms;
     private final LeaderboardService leaderboard;
@@ -43,15 +48,25 @@ class RoomController {
     }
 
     @PostMapping
-    ResponseEntity<JoinedRoom> create(@RequestBody CreateRequest request) {
-        return created(rooms.create(request.name(), Boolean.TRUE.equals(request.solo()), request.playerKey()));
+    ResponseEntity<JoinedRoom> create(
+            @RequestBody CreateRequest request,
+            @CookieValue(name = PLAYER_PROFILE_COOKIE, required = false) String profileCookie,
+            HttpServletRequest httpRequest) {
+        UUID playerKey = resolvePlayerKey(profileCookie, request.playerKey());
+        JoinedRoom room = rooms.create(request.name(), Boolean.TRUE.equals(request.solo()), playerKey);
+        return created(room, playerKey, httpRequest);
     }
 
     @PostMapping("/{code}/join")
-    ResponseEntity<JoinedRoom> join(@PathVariable String code, @RequestBody NameRequest request) {
-        JoinedRoom joined = rooms.join(code, request.name(), request.playerKey());
+    ResponseEntity<JoinedRoom> join(
+            @PathVariable String code,
+            @RequestBody NameRequest request,
+            @CookieValue(name = PLAYER_PROFILE_COOKIE, required = false) String profileCookie,
+            HttpServletRequest httpRequest) {
+        UUID playerKey = resolvePlayerKey(profileCookie, request.playerKey());
+        JoinedRoom joined = rooms.join(code, request.name(), playerKey);
         notifyRoom(joined.room().code(), joined.room().revision());
-        return created(joined);
+        return created(joined, playerKey, httpRequest);
     }
 
     @GetMapping("/{code}")
@@ -135,8 +150,30 @@ class RoomController {
         messaging.convertAndSend(ROOM_TOPIC_PREFIX + code, new RoomChange(revision));
     }
 
-    private static ResponseEntity<JoinedRoom> created(JoinedRoom room) {
-        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(room);
+    private static UUID resolvePlayerKey(String profileCookie, UUID clientKey) {
+        if (profileCookie != null && profileCookie.length() == 36) {
+            try {
+                return UUID.fromString(profileCookie);
+            } catch (IllegalArgumentException invalidCookie) {
+                // Replace a malformed cookie without rejecting the room request.
+            }
+        }
+        return clientKey != null ? clientKey : UUID.randomUUID();
+    }
+
+    private static ResponseEntity<JoinedRoom> created(JoinedRoom room, UUID playerKey, HttpServletRequest request) {
+        String path = request.getContextPath().isEmpty() ? "/" : request.getContextPath();
+        ResponseCookie profileCookie = ResponseCookie.from(PLAYER_PROFILE_COOKIE, playerKey.toString())
+                .httpOnly(true)
+                .secure(request.isSecure())
+                .sameSite("Lax")
+                .maxAge(Duration.ofDays(365))
+                .path(path)
+                .build();
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, profileCookie.toString())
+                .body(room);
     }
 
     record CreateRequest(String name, Boolean solo, UUID playerKey) {}
