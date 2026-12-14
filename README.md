@@ -2,15 +2,13 @@
 
 The school pen-and-paper Bingo game, playable online with 2–8 players in private rooms. Built with Spring Boot and React, with live updates over WebSockets.
 
-## Play online
+## Play
 
 **[Play Bingo Club](https://bingo-club-vhua.onrender.com/)**
 
 1. Enter your name and select **Create room**.
 2. Select **Invite friends**, copy the room link, and send it to your friends. They can open it, enter their names, and select **Join room**.
 3. Arrange or shuffle your boards and select **Ready to play**. The game starts when everyone in the room is ready and at least two players have joined.
-
-The public game link is reusable. If Render has put the service to sleep, allow about a minute for the first visit to load. A server restart clears active rooms, so create a new room if an old invite expires. [Render free-tier limits](https://render.com/docs/free)
 
 ## Rules
 
@@ -50,12 +48,6 @@ java -jar target/bingo-game-1.0.0.jar
 ```
 
 Open [http://localhost:8787](http://localhost:8787) for the packaged app. To invite players on the same network, open the game using your computer’s LAN address and port `8787` before copying the invite link.
-
-## Deploy your own copy
-
-1. Put the project in a Git repository with `render.yaml` at its root. The Docker build compiles the frontend and backend from source.
-2. In Render, create a Blueprint, connect the repository, and apply the configuration for one free Docker web service. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
-3. Open the HTTPS URL that Render assigns to your service. The same URL handles the web app, API, and WebSocket connections. [Render WebSockets](https://render.com/docs/websocket)
 
 ## Game state
 
