@@ -4,6 +4,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.http.HttpStatus;
@@ -19,27 +20,26 @@ class RoomService {
     private final SecureRandom random = new SecureRandom();
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
 
-    JoinedRoom create(String requestedName, boolean solo) {
+    JoinedRoom create(String requestedName, boolean solo, UUID playerKey) {
         String name = validateName(requestedName);
         while (true) {
             String code = randomRoomCode();
             Room room = new Room(code, solo);
-            JoinedRoom result = joinRoom(room, name);
+            JoinedRoom result = joinRoom(room, name, playerKey);
             if (rooms.putIfAbsent(code, room) == null) {
                 return result;
             }
         }
     }
 
-    JoinedRoom join(String code, String requestedName) {
-        return joinRoom(find(code), validateName(requestedName));
+    JoinedRoom join(String code, String requestedName, UUID playerKey) {
+        return joinRoom(find(code), validateName(requestedName), playerKey);
     }
 
-    long leave(String code, String token) {
-        Room room = find(code);
+    long leave(Room room, String token) {
         Room.LeaveResult result = room.leave(token);
         if (result.closed()) {
-            rooms.remove(code.toUpperCase(Locale.ROOT), room);
+            rooms.remove(room.code(), room);
         }
         return result.revision();
     }
@@ -63,11 +63,11 @@ class RoomService {
         return token;
     }
 
-    private JoinedRoom joinRoom(Room room, String name) {
+    private JoinedRoom joinRoom(Room room, String name, UUID playerKey) {
         byte[] tokenBytes = new byte[32];
         random.nextBytes(tokenBytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
-        return new JoinedRoom(token, room.join(token, name));
+        return new JoinedRoom(token, room.join(token, name, playerKey));
     }
 
     private String randomRoomCode() {

@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 final class BingoBoard {
     private static final int SIDE = 5;
     static final int CELL_COUNT = SIDE * SIDE;
+    private static final int[][] LINES = lines();
 
     private BingoBoard() {}
 
@@ -38,30 +39,44 @@ final class BingoBoard {
     }
 
     static int countLines(List<Integer> board, boolean[] called) {
-        int lines = 0;
-        boolean descending = true;
-        boolean ascending = true;
+        int completed = 0;
+        for (int[] line : LINES) {
+            if (countMarks(board, called, line) == SIDE) {
+                completed++;
+            }
+        }
+        return completed;
+    }
+
+    static int strategicScore(List<Integer> board, boolean[] called) {
+        int score = 0;
+        for (int[] line : LINES) {
+            int marks = countMarks(board, called, line);
+            // Prioritize completed lines, then favor lines close to completion.
+            score += marks == SIDE ? 256 : 1 << marks;
+        }
+        return score;
+    }
+
+    private static int countMarks(List<Integer> board, boolean[] called, int[] line) {
+        int marks = 0;
+        for (int cell : line) {
+            if (called[board.get(cell)]) {
+                marks++;
+            }
+        }
+        return marks;
+    }
+
+    private static int[][] lines() {
+        int[][] lines = new int[SIDE * 2 + 2][SIDE];
         for (int index = 0; index < SIDE; index++) {
-            boolean row = true;
-            boolean column = true;
             for (int offset = 0; offset < SIDE; offset++) {
-                row &= called[board.get(index * SIDE + offset)];
-                column &= called[board.get(offset * SIDE + index)];
+                lines[index][offset] = index * SIDE + offset;
+                lines[SIDE + index][offset] = offset * SIDE + index;
             }
-            if (row) {
-                lines++;
-            }
-            if (column) {
-                lines++;
-            }
-            descending &= called[board.get(index * SIDE + index)];
-            ascending &= called[board.get(index * SIDE + SIDE - 1 - index)];
-        }
-        if (descending) {
-            lines++;
-        }
-        if (ascending) {
-            lines++;
+            lines[SIDE * 2][index] = index * SIDE + index;
+            lines[SIDE * 2 + 1][index] = index * SIDE + SIDE - 1 - index;
         }
         return lines;
     }

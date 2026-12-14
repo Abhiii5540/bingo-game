@@ -1,10 +1,8 @@
 package com.schoolbingo.game;
 
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.UUID;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
 import jakarta.annotation.PreDestroy;
 
@@ -23,6 +21,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.schoolbingo.game.RoomService.JoinedRoom;
+import com.schoolbingo.game.RoomSnapshot.Difficulty;
 
 import static com.schoolbingo.game.RoomService.bearerToken;
 
@@ -30,25 +29,27 @@ import static com.schoolbingo.game.RoomService.bearerToken;
 @RequestMapping("/api/rooms")
 class RoomController {
     static final String ROOM_TOPIC_PREFIX = "/topic/rooms/";
-    private static final long COMPUTER_MOVE_DELAY_MILLIS = 800;
 
     private final RoomService rooms;
+    private final LeaderboardService leaderboard;
     private final SimpMessagingTemplate messaging;
-    private final ScheduledExecutorService computerMoves = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledThreadPoolExecutor automaticMoves = new ScheduledThreadPoolExecutor(1);
 
-    RoomController(RoomService rooms, SimpMessagingTemplate messaging) {
+    RoomController(RoomService rooms, LeaderboardService leaderboard, SimpMessagingTemplate messaging) {
         this.rooms = rooms;
+        this.leaderboard = leaderboard;
         this.messaging = messaging;
+        automaticMoves.setRemoveOnCancelPolicy(true);
     }
 
     @PostMapping
     ResponseEntity<JoinedRoom> create(@RequestBody CreateRequest request) {
-        return created(rooms.create(request.name(), Boolean.TRUE.equals(request.solo())));
+        return created(rooms.create(request.name(), Boolean.TRUE.equals(request.solo()), request.playerKey()));
     }
 
     @PostMapping("/{code}/join")
     ResponseEntity<JoinedRoom> join(@PathVariable String code, @RequestBody NameRequest request) {
-        JoinedRoom joined = rooms.join(code, request.name());
+        JoinedRoom joined = rooms.join(code, request.name(), request.playerKey());
         notifyRoom(joined.room().code(), joined.room().revision());
         return created(joined);
     }
@@ -70,13 +71,32 @@ class RoomController {
         return announce(room, room.ready(bearerToken(authorization), request.ready(), request.board()));
     }
 
+    @PostMapping("/{code}/settings")
+    RoomSnapshot settings(
+            @PathVariable String code,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestBody SettingsRequest request) {
+        Room room = rooms.find(code);
+        return announce(room, room.settings(bearerToken(authorization), request.turnSeconds(), request.difficulty()));
+    }
+
+    @PostMapping("/{code}/rematch")
+    RoomSnapshot rematch(
+            @PathVariable String code,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        Room room = rooms.find(code);
+        return announce(room, room.rematch(bearerToken(authorization)));
+    }
+
     @PostMapping("/{code}/call")
     RoomSnapshot call(
             @PathVariable String code,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestBody CallRequest request) {
         Room room = rooms.find(code);
-        return announce(room, room.call(bearerToken(authorization), request.number()));
+        Room.MoveResult result = room.call(bearerToken(authorization), request.number());
+        announceMove(room, result);
+        return result.snapshot();
     }
 
     @PostMapping("/{code}/leave")
@@ -84,27 +104,31 @@ class RoomController {
     void leave(
             @PathVariable String code,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        long revision = rooms.leave(code, bearerToken(authorization));
-        notifyRoom(code.toUpperCase(Locale.ROOT), revision);
+        Room room = rooms.find(code);
+        announce(room, rooms.leave(room, bearerToken(authorization)));
     }
 
     private RoomSnapshot announce(Room room, RoomSnapshot snapshot) {
-        notifyRoom(snapshot.code(), snapshot.revision());
-        if (snapshot.solo() && snapshot.players().stream()
-                .anyMatch(player -> player.bot() && player.id().equals(snapshot.currentPlayerId()))) {
-            computerMoves.schedule(() -> {
-                Long revision = room.callComputer(snapshot.revision());
-                if (revision != null) {
-                    notifyRoom(snapshot.code(), revision);
-                }
-            }, COMPUTER_MOVE_DELAY_MILLIS, TimeUnit.MILLISECONDS);
-        }
+        announce(room, snapshot.revision());
         return snapshot;
     }
 
+    private void announce(Room room, long revision) {
+        room.scheduleTurn(automaticMoves, move -> Thread.startVirtualThread(() -> announceMove(room, move)));
+        notifyRoom(room.code(), revision);
+    }
+
+    private void announceMove(Room room, Room.MoveResult move) {
+        Room.Award award = move.award();
+        if (award != null && !award.winners().isEmpty()) {
+            leaderboard.recordResult(award.matchId(), award.winners());
+        }
+        announce(room, move.revision());
+    }
+
     @PreDestroy
-    void stopComputerMoves() {
-        computerMoves.shutdownNow();
+    void stopAutomaticMoves() {
+        automaticMoves.shutdownNow();
     }
 
     private void notifyRoom(String code, long revision) {
@@ -115,12 +139,14 @@ class RoomController {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(room);
     }
 
-    record CreateRequest(String name, Boolean solo) {}
-    record NameRequest(String name) {}
+    record CreateRequest(String name, Boolean solo, UUID playerKey) {}
+    record NameRequest(String name, UUID playerKey) {}
 
     record ReadyRequest(Boolean ready, List<Integer> board) {}
 
     record CallRequest(Integer number) {}
+
+    record SettingsRequest(Integer turnSeconds, Difficulty difficulty) {}
 
     record RoomChange(long revision) {}
 }

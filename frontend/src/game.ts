@@ -11,16 +11,34 @@ export interface Player {
   completedLines: number;
 }
 
-export interface Room {
+export type TurnSeconds = 0 | 15 | 30 | 60;
+export type Difficulty = 'EASY' | 'NORMAL' | 'HARD';
+
+export interface RoomSettings {
+  turnSeconds: TurnSeconds;
+  difficulty: Difficulty;
+}
+
+export interface LeaderboardEntry {
+  name: string;
+  points: number;
+}
+
+export interface Room extends RoomSettings {
   code: string;
   revision: number;
+  round: number;
+  hostId: string;
   solo: boolean;
   status: 'LOBBY' | 'PLAYING' | 'FINISHED';
   players: Player[];
   you: { id: string; board: number[] };
   currentPlayerId: string | null;
+  turnDeadline: number | null;
   calledNumbers: number[];
+  lastCallAutomatic: boolean;
   winnerIds: string[];
+  winnerNames: string[];
   finishReason: 'BINGO' | 'FORFEIT' | null;
 }
 
@@ -31,6 +49,31 @@ export interface Entry {
 
 export const NUMBERS = Array.from({ length: 25 }, (_, index) => index + 1);
 export const LETTERS = ['B', 'I', 'N', 'G', 'O'];
+
+let temporaryPlayerKey: string | undefined;
+
+function profileKey() {
+  const storageKey = 'bingo-club:player-key';
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stored)) return stored;
+  } catch {
+    // A blocked browser storage policy can still support a profile until reload.
+  }
+  if (!temporaryPlayerKey) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    temporaryPlayerKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  try {
+    localStorage.setItem(storageKey, temporaryPlayerKey);
+  } catch {
+    // Continue with the in-memory key when browser storage is blocked.
+  }
+  return temporaryPlayerKey;
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -73,17 +116,22 @@ async function request<T>(path: string, options: {
 }
 
 export const api = {
-  create: (name: string, solo: boolean) => request<Entry>('/api/rooms', { method: 'POST', body: { name, solo } }),
+  create: (name: string, solo: boolean) => request<Entry>('/api/rooms', { method: 'POST', body: { name, solo, playerKey: profileKey() } }),
   join: (code: string, name: string) =>
-    request<Entry>(`/api/rooms/${code}/join`, { method: 'POST', body: { name } }),
+    request<Entry>(`/api/rooms/${code}/join`, { method: 'POST', body: { name, playerKey: profileKey() } }),
   room: ({ code, token }: Session, signal?: AbortSignal) =>
     request<Room>(`/api/rooms/${code}`, { token, signal }),
   ready: ({ code, token }: Session, ready: boolean, board: number[]) =>
     request<Room>(`/api/rooms/${code}/ready`, { token, method: 'POST', body: { ready, board } }),
   call: ({ code, token }: Session, number: number) =>
     request<Room>(`/api/rooms/${code}/call`, { token, method: 'POST', body: { number } }),
+  settings: ({ code, token }: Session, options: RoomSettings) =>
+    request<Room>(`/api/rooms/${code}/settings`, { token, method: 'POST', body: options }),
+  rematch: ({ code, token }: Session) =>
+    request<Room>(`/api/rooms/${code}/rematch`, { token, method: 'POST' }),
   leave: ({ code, token }: Session) =>
     request<void>(`/api/rooms/${code}/leave`, { token, method: 'POST' }),
+  leaderboard: (signal: AbortSignal) => request<LeaderboardEntry[]>('/api/leaderboard', { signal }),
 };
 
 export function roomCode(input: string): string | null {
@@ -125,11 +173,11 @@ export function forgetSession(session: Session) {
   sessionStorage.removeItem(storageKey(session));
 }
 
-export function readDraft(session: Session): number[] {
-  const blank = NUMBERS.map(() => 0);
+export function readDraft(session: Session, round: number): number[] | undefined {
   try {
-    const draft = JSON.parse(sessionStorage.getItem(storageKey(session)) ?? 'null');
-    if (!Array.isArray(draft) || draft.length !== NUMBERS.length) return blank;
+    const saved = JSON.parse(sessionStorage.getItem(storageKey(session)) ?? 'null');
+    const draft = Array.isArray(saved) && round === 1 ? saved : saved?.round === round ? saved.board : null;
+    if (!Array.isArray(draft) || draft.length !== NUMBERS.length) return undefined;
     const used = new Set<number>();
     return draft.map((number: unknown) => {
       if (typeof number !== 'number' || !NUMBERS.includes(number) || used.has(number)) return 0;
@@ -137,12 +185,12 @@ export function readDraft(session: Session): number[] {
       return number;
     });
   } catch {
-    return blank;
+    return undefined;
   }
 }
 
-export function saveDraft(session: Session, draft: number[]) {
-  sessionStorage.setItem(storageKey(session), JSON.stringify(draft));
+export function saveDraft(session: Session, round: number, board: number[]) {
+  sessionStorage.setItem(storageKey(session), JSON.stringify({ round, board }));
 }
 
 export function shuffledBoard(): number[] {

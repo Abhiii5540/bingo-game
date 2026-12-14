@@ -4,3 +4,5 @@
 backend/target
 frontend/dist
 frontend/node_modules
+data/
+backend/data/

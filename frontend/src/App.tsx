@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent } from 'react';
 import { ApiError, api, forgetSession, inviteUrl, LETTERS, readSession, roomCode, storeSession } from './game';
 import type { Entry, Room, Session } from './game';
 import { RoomView } from './Room';
+import { Dialog } from './Dialog';
+import { Leaderboard } from './Leaderboard';
 
 interface ActiveRoom {
   session: Session;
@@ -22,6 +24,7 @@ export function App() {
   const [homeNotice, setHomeNotice] = useState('');
   const [showRules, setShowRules] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
   const [leavePrompt, setLeavePrompt] = useState<'room' | 'game' | null>(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
   const [leaveError, setLeaveError] = useState('');
@@ -52,6 +55,7 @@ export function App() {
     currentSession.current = undefined;
     setShowInvite(false);
     setLeavePrompt(null);
+    setLeaveError('');
     setActive(null);
     forgetSession(session);
     if (expired) {
@@ -76,7 +80,7 @@ export function App() {
       return;
     }
     if (active.room?.status === 'FINISHED') {
-      goHome(active.session);
+      void confirmLeave();
       return;
     }
     setLeaveError('');
@@ -85,11 +89,6 @@ export function App() {
 
   async function confirmLeave() {
     if (!active || leaving.current) return;
-    if (active.room?.status === 'FINISHED') {
-      goHome(active.session);
-      return;
-    }
-
     leaving.current = true;
     setLeaveBusy(true);
     setLeaveError('');
@@ -123,6 +122,7 @@ export function App() {
           {active?.room && !active.room.solo && <button className="button button-secondary invite-trigger" onClick={() => setShowInvite(true)}>
             Invite friends
           </button>}
+          <button className="button button-quiet" onClick={() => setShowLeaderboard(true)}>Leaderboard</button>
           <button className="button button-quiet rules-trigger" onClick={() => setShowRules(true)}>
             <span className="question-mark" aria-hidden="true">?</span>
             How to play
@@ -138,13 +138,18 @@ export function App() {
           onInvite={() => setShowInvite(true)}
           onExpired={expireRoom}
           onHome={requestHome}
+          onLeaderboard={() => setShowLeaderboard(true)}
+          canShowResult={!showLeaderboard && !showRules && !showInvite && !leavePrompt && !leaveBusy}
+          leaveError={!leavePrompt ? leaveError : ''}
+          leaving={leaveBusy}
         />
       ) : <Home key={invite ?? 'home'} invite={invite} notice={homeNotice} onEnter={enterRoom} />}
       <footer className="site-footer shell">
         <div><span>2–8 players</span><span>5×5 boards</span><span>Private rooms</span></div>
-        <div><span>© {new Date().getFullYear()} Bingo Club</span><span>Made with love by Abhiiiiii</span></div>
+        <div><span>© {new Date().getFullYear()} Bingo Club</span><span>Made with love by Abhiiiiii ❤️</span></div>
       </footer>
       {showRules && <RulesDialog onClose={() => setShowRules(false)} />}
+      {showLeaderboard && <Leaderboard onClose={() => setShowLeaderboard(false)} />}
       {showInvite && active && <InviteDialog code={active.session.code} onClose={() => setShowInvite(false)} />}
       {leavePrompt && <Dialog
         title={leavePrompt === 'game' ? 'Exit the live game?' : 'Leave this room?'}
@@ -240,8 +245,9 @@ function Home({ invite, notice, onEnter }: {
           <form onSubmit={submit} className="entry-form">
             <label className="field">
               <span>Your name</span>
-              <input autoComplete="nickname" placeholder="e.g. Abhi" maxLength={24} required value={name} onChange={(event) => setName(event.target.value)} />
+              <input autoComplete="nickname" placeholder="e.g. Abhi" aria-describedby="leaderboard-name-note" maxLength={24} required value={name} onChange={(event) => setName(event.target.value)} />
             </label>
+            <small id="leaderboard-name-note" className="field-hint">Winning names appear on the public leaderboard.</small>
             {mode === 'join' && <label className="field">
               <span>Room code or invite link</span>
               <input autoCapitalize="characters" spellCheck={false} placeholder="e.g. Abhi123" maxLength={300} required value={inviteInput} onChange={(event) => setInviteInput(event.target.value)} />
@@ -276,42 +282,14 @@ function Home({ invite, notice, onEnter }: {
   );
 }
 
-function Dialog({ title, onClose, children, dismissible = true }: {
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  dismissible?: boolean;
-}) {
-  const activate = useCallback((dialog: HTMLDialogElement | null) => {
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  return (
-    <dialog ref={activate} aria-label={title} className="dialog" onClose={onClose} onCancel={(event) => {
-      if (!dismissible) event.preventDefault();
-    }} onClick={(event) => {
-      if (dismissible && event.target === event.currentTarget) event.currentTarget.close();
-    }}>
-      <div className="dialog-content">
-        <div className="dialog-heading">
-          <h2>{title}</h2>
-          <button className="button dialog-close" type="button" disabled={!dismissible} onClick={(event) => {
-            event.currentTarget.closest('dialog')?.close();
-          }} aria-label="Close dialog">×</button>
-        </div>
-        {children}
-      </div>
-    </dialog>
-  );
-}
-
 function RulesDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="How to play" onClose={onClose}>
       <ol className="rule-list">
         <li>Fill your private 5×5 board with 1–25, or shuffle it. Every square has a number.</li>
-        <li>When everyone is ready, take turns calling any number on your board that hasn’t been called.</li>
+        <li>When everyone is ready, take turns calling an uncalled number. If a turn timer is on, the game picks a number when it runs out.</li>
         <li>Called numbers are crossed off on all boards. Every completed row, column, or main diagonal earns a letter.</li>
-        <li>Finish five lines to win. If several players finish on the same call, they share the win.</li>
+        <li>Finish five lines to win. If several players finish on the same call, they share the win. The host can start another round in the same room.</li>
       </ol>
     </Dialog>
   );
