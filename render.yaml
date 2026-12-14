@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: bingo-club
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: SERVER_FORWARD_HEADERS_STRATEGY
+        value: framework
